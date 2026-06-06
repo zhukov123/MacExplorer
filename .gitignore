@@ -2,6 +2,7 @@
 .derivedData/
 .swiftpm/
 DerivedData/
+dist/
 *.xcresult
 *.xcuserstate
 xcuserdata/

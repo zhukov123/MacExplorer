@@ -6,7 +6,18 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private let outlineView = NSOutlineView()
     private let scrollView = NSScrollView()
+    private let networkLocationStore: NetworkLocationStore
     private var sections: [SidebarItem] = []
+
+    init(networkLocationStore: NetworkLocationStore = NetworkLocationStore()) {
+        self.networkLocationStore = networkLocationStore
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
 
     override func loadView() {
         view = NSView()
@@ -31,6 +42,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.backgroundColor = .controlBackgroundColor
+        outlineView.menu = makeContextMenu()
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = outlineView
@@ -45,7 +57,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         ])
     }
 
-    private func reloadItems() {
+    func reloadItems() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let quickAccess = SidebarItem(
             title: "Quick Access",
@@ -73,10 +85,15 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 + mountedVolumes.map { SidebarItem(title: $0.lastPathComponent, url: $0) }
         )
 
+        let savedNetworkLocations = networkLocationStore.all().compactMap { location -> SidebarItem? in
+            guard let url = PathParser.url(fromUserInput: location.path) else { return nil }
+            return SidebarItem(title: location.displayName, url: url, networkLocation: location)
+        }
+
         sections = [
             quickAccess,
             thisMac,
-            SidebarItem(title: "Network", url: nil, children: [SidebarItem(title: "Saved Shares", url: nil)]),
+            SidebarItem(title: "Network", url: nil, children: savedNetworkLocations),
             SidebarItem(title: "Git Repositories", url: nil, children: [])
         ]
 
@@ -136,5 +153,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.textField?.stringValue = item.title
         cell.textField?.font = item.url == nil ? .boldSystemFont(ofSize: NSFont.systemFontSize) : .systemFont(ofSize: NSFont.systemFontSize)
         return cell
+    }
+
+    private func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Remove Network Favorite", action: #selector(removeSelectedNetworkFavorite(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    @objc private func removeSelectedNetworkFavorite(_ sender: Any?) {
+        let row = outlineView.clickedRow >= 0 ? outlineView.clickedRow : outlineView.selectedRow
+        guard row >= 0,
+              let item = outlineView.item(atRow: row) as? SidebarItem,
+              let location = item.networkLocation else {
+            return
+        }
+
+        networkLocationStore.remove(location)
+        reloadItems()
     }
 }

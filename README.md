@@ -47,3 +47,24 @@ For XCTest UI automation:
 ```bash
 xcodebuild -project MacExplorerNative.xcodeproj -scheme MacExplorer -configuration Debug -derivedDataPath .derivedData -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
 ```
+
+## Build a DMG Installer
+
+Create a local drag-to-Applications DMG in `dist/`:
+
+```bash
+chmod +x Scripts/build-dmg.sh
+Scripts/build-dmg.sh
+```
+
+The script defaults to a Debug build for fast local installation. To request a Release DMG:
+
+```bash
+CONFIGURATION=Release Scripts/build-dmg.sh
+```
+
+The current DMG is unsigned unless `SIGN_IDENTITY` is provided. For public distribution, build with a Developer ID Application identity and notarize the DMG:
+
+```bash
+CONFIGURATION=Release SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" Scripts/build-dmg.sh
+```

@@ -1,9 +1,13 @@
 import AppKit
 
 @MainActor
-final class MainWindowController: NSWindowController {
+final class MainWindowController: NSWindowController, NSWindowDelegate {
+    var onRequestNewWindow: ((URL) -> Void)?
+    var onClose: (() -> Void)?
+
     private let addressBarView = AddressBarView()
-    private let sidebarViewController = SidebarViewController()
+    private let networkLocationStore = NetworkLocationStore()
+    private lazy var sidebarViewController = SidebarViewController(networkLocationStore: networkLocationStore)
     private let fileTableViewController = FileTableViewController()
 
     private var currentURL: URL
@@ -39,6 +43,7 @@ final class MainWindowController: NSWindowController {
         }
 
         super.init(window: window)
+        window.delegate = self
 
         setupContentView()
         setupCallbacks()
@@ -74,6 +79,14 @@ final class MainWindowController: NSWindowController {
 
     @objc func focusPathBar(_ sender: Any?) {
         addressBarView.focusPathField()
+    }
+
+    @objc func addNetworkFavorite(_ sender: Any?) {
+        showAddNetworkFavoriteDialog()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        onClose?()
     }
 
     private func setupContentView() {
@@ -114,7 +127,9 @@ final class MainWindowController: NSWindowController {
         addressBarView.onUp = { [weak self] in self?.goUp(nil) }
         addressBarView.onRefresh = { [weak self] in self?.refresh(nil) }
         addressBarView.onCopyPath = { [weak self] in self?.copyCurrentPath() }
+        addressBarView.onNewFolder = { [weak self] in self?.fileTableViewController.createNewFolder() }
         addressBarView.onSubmitPath = { [weak self] path in self?.navigateToSubmittedPath(path) }
+        addressBarView.onNavigateToPath = { [weak self] url in self?.navigate(to: url) }
 
         sidebarViewController.onNavigate = { [weak self] url in
             self?.navigate(to: url)
@@ -122,6 +137,10 @@ final class MainWindowController: NSWindowController {
 
         fileTableViewController.onOpenFolder = { [weak self] url in
             self?.navigate(to: url)
+        }
+
+        fileTableViewController.onOpenFolderInNewWindow = { [weak self] url in
+            self?.onRequestNewWindow?(url)
         }
     }
 
@@ -134,6 +153,12 @@ final class MainWindowController: NSWindowController {
     }
 
     private func navigate(to url: URL, addingHistory: Bool = true) {
+        if url.scheme == "smb" {
+            NSWorkspace.shared.open(url)
+            addressBarView.setPath(url.absoluteString)
+            return
+        }
+
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             showNavigationError("The folder does not exist:\n\(url.path)")
@@ -155,6 +180,52 @@ final class MainWindowController: NSWindowController {
         addressBarView.setPath(currentURL.path)
         addressBarView.setNavigationState(canGoBack: historyIndex > 0, canGoForward: historyIndex < history.count - 1)
         fileTableViewController.loadDirectory(currentURL)
+    }
+
+    private func showAddNetworkFavoriteDialog() {
+        let alert = NSAlert()
+        alert.messageText = "Add Network Favorite"
+        alert.informativeText = "Save an SMB network path in the sidebar. Credentials are not stored by MacExplorer."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+
+        let stackView = NSStackView()
+        stackView.orientation = .vertical
+        stackView.spacing = 8
+
+        let nameField = NSTextField(string: "")
+        nameField.placeholderString = "Display Name"
+        let pathField = NSTextField(string: "")
+        pathField.placeholderString = "smb://server/share"
+        let usernameField = NSTextField(string: "")
+        usernameField.placeholderString = "Username (optional)"
+
+        [nameField, pathField, usernameField].forEach { field in
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.widthAnchor.constraint(equalToConstant: 360).isActive = true
+            stackView.addArrangedSubview(field)
+        }
+
+        alert.accessoryView = stackView
+        let response = alert.runModal()
+        guard response == .alertFirstButtonReturn else { return }
+
+        let name = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = pathField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let username = usernameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let url = PathParser.url(fromUserInput: path), url.scheme == "smb", !name.isEmpty else {
+            showNavigationError("Enter a display name and an SMB path like smb://server/share.")
+            return
+        }
+
+        let location = NetworkLocation(
+            displayName: name,
+            path: url.absoluteString,
+            username: username.isEmpty ? nil : username
+        )
+        networkLocationStore.save(location)
+        sidebarViewController.reloadItems()
     }
 
     private func copyCurrentPath() {
